@@ -95,6 +95,12 @@ data "archive_file" "diagnosis_lambda" {
   output_path = "${path.module}/.terraform/diagnosis.zip"
 }
 
+data "archive_file" "ai_analyst_lambda" {
+  type        = "zip"
+  source_file = "${path.module}/../../../services/ai-analyst/main.py"
+  output_path = "${path.module}/.terraform/ai-analyst.zip"
+}
+
 resource "aws_iam_role" "lambda_execution" {
   name = "netwatch-lambda-execution-dev"
 
@@ -121,6 +127,19 @@ resource "aws_iam_role" "diagnosis_execution" {
   })
 }
 
+resource "aws_iam_role" "ai_analyst_execution" {
+  name = "netwatch-ai-analyst-execution-dev"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Action    = "sts:AssumeRole"
+      Effect    = "Allow"
+      Principal = { Service = "lambda.amazonaws.com" }
+    }]
+  })
+}
+
 resource "aws_iam_role_policy_attachment" "lambda_logs" {
   role       = aws_iam_role.lambda_execution.name
   policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
@@ -129,6 +148,26 @@ resource "aws_iam_role_policy_attachment" "lambda_logs" {
 resource "aws_iam_role_policy_attachment" "diagnosis_logs" {
   role       = aws_iam_role.diagnosis_execution.name
   policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+}
+
+resource "aws_iam_role_policy_attachment" "ai_analyst_logs" {
+  role       = aws_iam_role.ai_analyst_execution.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+}
+
+resource "aws_iam_role_policy" "ai_analyst_storage" {
+  name = "netwatch-ai-analyst-storage-dev"
+  role = aws_iam_role.ai_analyst_execution.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid      = "UpdateIncidentExplanation"
+      Effect   = "Allow"
+      Action   = ["dynamodb:UpdateItem"]
+      Resource = aws_dynamodb_table.incidents.arn
+    }]
+  })
 }
 
 resource "aws_iam_role_policy" "diagnosis_storage" {
@@ -200,6 +239,44 @@ resource "aws_lambda_function" "diagnosis" {
   }
 }
 
+resource "aws_lambda_function" "ai_analyst" {
+  function_name    = "ai-analyst"
+  role             = aws_iam_role.ai_analyst_execution.arn
+  runtime          = "python3.12"
+  handler          = "main.lambda_handler"
+  filename         = data.archive_file.ai_analyst_lambda.output_path
+  source_code_hash = data.archive_file.ai_analyst_lambda.output_base64sha256
+  timeout          = 5
+  memory_size      = 128
+
+  environment {
+    variables = {
+      INCIDENTS_TABLE = aws_dynamodb_table.incidents.name
+    }
+  }
+}
+
+resource "aws_cloudwatch_log_group" "ai_analyst" {
+  name              = "/aws/lambda/ai-analyst"
+  retention_in_days = 14
+}
+
+resource "aws_lambda_permission" "eventbridge_ai_analyst" {
+  statement_id  = "AllowIncidentRuleInvokeAIAnalyst"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.ai_analyst.function_name
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.incident_detected.arn
+}
+
+resource "aws_cloudwatch_event_target" "ai_analyst" {
+  rule           = aws_cloudwatch_event_rule.incident_detected.name
+  event_bus_name = aws_cloudwatch_event_bus.netwatch.name
+  arn            = aws_lambda_function.ai_analyst.arn
+
+  depends_on = [aws_lambda_permission.eventbridge_ai_analyst]
+}
+
 resource "aws_cloudwatch_log_group" "telemetry" {
   name              = "/aws/lambda/netwatch-telemetry-dev"
   retention_in_days = 14
@@ -252,6 +329,10 @@ output "telemetry_lambda_name" {
 
 output "diagnosis_lambda_name" {
   value = aws_lambda_function.diagnosis.function_name
+}
+
+output "ai_analyst_lambda_name" {
+  value = aws_lambda_function.ai_analyst.function_name
 }
 
 output "incidents_table_name" {
