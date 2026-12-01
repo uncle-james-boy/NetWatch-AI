@@ -32,5 +32,6 @@ provider "aws" {
     sns        = "http://localhost:4566"
     iam        = "http://localhost:4566"
     logs       = "http://localhost:4566"
+    events     = "http://localhost:4566"
   }
 }

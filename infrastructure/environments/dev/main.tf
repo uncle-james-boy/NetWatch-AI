@@ -36,6 +36,21 @@ resource "aws_dynamodb_table" "incidents" {
   }
 }
 
+resource "aws_cloudwatch_event_bus" "netwatch" {
+  name = "netwatch-events-dev"
+}
+
+resource "aws_cloudwatch_event_rule" "incident_detected" {
+  name           = "netwatch-incident-detected-dev"
+  description    = "Matches incident events published by the diagnosis Lambda."
+  event_bus_name = aws_cloudwatch_event_bus.netwatch.name
+
+  event_pattern = jsonencode({
+    source      = ["netwatch.diagnosis"]
+    detail-type = ["IncidentDetected"]
+  })
+}
+
 data "archive_file" "telemetry_lambda" {
   type        = "zip"
   source_dir  = "${path.module}/build/telemetry"
@@ -107,6 +122,21 @@ resource "aws_iam_role_policy" "diagnosis_storage" {
   })
 }
 
+resource "aws_iam_role_policy" "diagnosis_events" {
+  name = "netwatch-diagnosis-events-dev"
+  role = aws_iam_role.diagnosis_execution.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid      = "PublishIncidentEvents"
+      Effect   = "Allow"
+      Action   = ["events:PutEvents"]
+      Resource = aws_cloudwatch_event_bus.netwatch.arn
+    }]
+  })
+}
+
 resource "aws_lambda_function" "telemetry" {
   function_name    = "netwatch-telemetry-dev"
   role             = aws_iam_role.lambda_execution.arn
@@ -133,6 +163,7 @@ resource "aws_lambda_function" "diagnosis" {
     variables = {
       INCIDENTS_TABLE  = aws_dynamodb_table.incidents.name
       TELEMETRY_BUCKET = aws_s3_bucket.telemetry_storage.bucket
+      EVENT_BUS_NAME   = aws_cloudwatch_event_bus.netwatch.name
     }
   }
 }
@@ -151,4 +182,12 @@ output "incidents_table_name" {
 
 output "telemetry_bucket_name" {
   value = aws_s3_bucket.telemetry_storage.bucket
+}
+
+output "event_bus_name" {
+  value = aws_cloudwatch_event_bus.netwatch.name
+}
+
+output "incident_event_rule_name" {
+  value = aws_cloudwatch_event_rule.incident_detected.name
 }

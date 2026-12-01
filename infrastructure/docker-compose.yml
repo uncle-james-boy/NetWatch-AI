@@ -7,7 +7,7 @@ services:
     volumes:
       - "/var/run/docker.sock:/var/run/docker.sock"
     environment:
-      - SERVICES=lambda,apigateway,dynamodb,s3,sns,eventbridge,iam,logs
+      - SERVICES=lambda,apigateway,dynamodb,s3,sns,events,iam,logs
       - DEBUG=1
       - PERSISTENCE=1
       - LOCALSTACK_AUTH_TOKEN=

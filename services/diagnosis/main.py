@@ -83,6 +83,7 @@ def lambda_handler(event, context):
     encoded_device_id = quote(device_id, safe="-_.")
     timestamp_key = observed_at.replace(":", "-")
     raw_key = f"raw-telemetry/{encoded_device_id}/{timestamp_key}-{request_id}.json"
+    incident_id = f"INCIDENT#{observed_at}#{request_id}"
 
     s3 = boto3.client("s3", endpoint_url=endpoint_url)
     s3.put_object(
@@ -97,7 +98,7 @@ def lambda_handler(event, context):
     table.put_item(
         Item={
             "PK": f"DEVICE#{device_id}",
-            "SK": f"INCIDENT#{observed_at}#{request_id}",
+            "SK": incident_id,
             "GSI1PK": "INCIDENTS",
             "GSI1SK": f"{observed_at}#{device_id}#{request_id}",
             "entity_type": "INCIDENT",
@@ -112,10 +113,38 @@ def lambda_handler(event, context):
         }
     )
 
+    event_id = None
+    if diagnosis["category"] != "HEALTHY":
+        event_detail = {
+            "incident_id": incident_id,
+            "device_id": device_id,
+            "timestamp": observed_at,
+            "category": diagnosis["category"],
+            "severity": diagnosis["severity"],
+            "confidence": diagnosis["confidence"],
+            "reason": diagnosis["reason"],
+            "raw_telemetry_key": raw_key,
+        }
+        event_response = boto3.client("events", endpoint_url=endpoint_url).put_events(
+            Entries=[
+                {
+                    "EventBusName": os.environ["EVENT_BUS_NAME"],
+                    "Source": "netwatch.diagnosis",
+                    "DetailType": "IncidentDetected",
+                    "Time": parsed_timestamp.astimezone(timezone.utc),
+                    "Detail": json.dumps(event_detail, separators=(",", ":")),
+                }
+            ]
+        )
+        if event_response.get("FailedEntryCount", 0) != 0:
+            raise RuntimeError(f"EventBridge rejected the incident event: {event_response['Entries']}")
+        event_id = event_response["Entries"][0].get("EventId")
+
     return {
         **diagnosis,
         "device_id": device_id,
         "timestamp": observed_at,
         "raw_telemetry_key": raw_key,
         "stored": True,
+        "event_id": event_id,
     }
