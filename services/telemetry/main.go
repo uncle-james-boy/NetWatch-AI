@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"sync"
 	"time"
@@ -11,7 +14,9 @@ import (
 
 // ProbeRequest is the JSON shape accepted by the Lambda runtime.
 type ProbeRequest struct {
-	Targets []string `json:"targets"`
+	Targets         []string `json:"targets"`
+	Body            string   `json:"body"`
+	IsBase64Encoded bool     `json:"isBase64Encoded"`
 }
 
 // HTTPResult is one reachability measurement.
@@ -52,23 +57,43 @@ func probeTarget(ctx context.Context, target string, wg *sync.WaitGroup, results
 }
 
 func handleRequest(ctx context.Context, request ProbeRequest) (ProbeResponse, error) {
-	if len(request.Targets) == 0 {
+	targets := request.Targets
+	if request.Body != "" {
+		body := []byte(request.Body)
+		if request.IsBase64Encoded {
+			decoded, err := base64.StdEncoding.DecodeString(request.Body)
+			if err != nil {
+				return ProbeResponse{}, fmt.Errorf("decode API request body: %w", err)
+			}
+			body = decoded
+		}
+
+		var payload struct {
+			Targets []string `json:"targets"`
+		}
+		if err := json.Unmarshal(body, &payload); err != nil {
+			return ProbeResponse{}, fmt.Errorf("parse API request body: %w", err)
+		}
+		targets = payload.Targets
+	}
+
+	if len(targets) == 0 {
 		return ProbeResponse{}, &httpError{"targets must contain at least one URL"}
 	}
-	if len(request.Targets) > 10 {
+	if len(targets) > 10 {
 		return ProbeResponse{}, &httpError{"at most 10 targets are allowed per request"}
 	}
 
-	results := make(chan HTTPResult, len(request.Targets))
+	results := make(chan HTTPResult, len(targets))
 	var wg sync.WaitGroup
-	for _, target := range request.Targets {
+	for _, target := range targets {
 		wg.Add(1)
 		go probeTarget(ctx, target, &wg, results)
 	}
 	wg.Wait()
 	close(results)
 
-	response := ProbeResponse{Results: make([]HTTPResult, 0, len(request.Targets))}
+	response := ProbeResponse{Results: make([]HTTPResult, 0, len(targets))}
 	for result := range results {
 		response.Results = append(response.Results, result)
 	}
