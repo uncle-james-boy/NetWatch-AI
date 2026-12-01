@@ -19,3 +19,14 @@ __pycache__/
 
 # Node/React Native junk
 node_modules/
+
+venv/
+
+# Terraform junk
+.terraform/
+*.tfstate
+*.tfstate.backup
+*.tfstate.lock.info
+
+# Locally compiled Lambda bootstrap binaries
+/infrastructure/environments/dev/build/

@@ -1,56 +1,84 @@
 package main
 
 import (
-	"encoding/json"
-	"fmt"
+	"context"
 	"net/http"
+	"sync"
 	"time"
+
+	"github.com/aws/aws-lambda-go/lambda"
 )
 
-// 1. THE BLUEPRINT (Struct)
-// We define what our telemetry data will look like.
-// The text in backticks (like `json:"target"`) tells Go what to name the fields in JSON.
-type HTTPResult struct {
-	Target     string  `json:"target"`
-	StatusCode int     `json:"status_code"`
-	LatencyMs  float64 `json:"latency_ms"`
-	Timestamp  string  `json:"timestamp"`
-	Error      string  `json:"error,omitempty"` // "omitempty" means don't print this if there is no error
+// ProbeRequest is the JSON shape accepted by the Lambda runtime.
+type ProbeRequest struct {
+	Targets []string `json:"targets"`
 }
 
-func main() {
-	url := "http://www.google.com"
+// HTTPResult is one reachability measurement.
+type HTTPResult struct {
+	Target     string  `json:"target"`
+	StatusCode int     `json:"status_code,omitempty"`
+	LatencyMs  float64 `json:"latency_ms"`
+	Timestamp  string  `json:"timestamp"`
+	Error      string  `json:"error,omitempty"`
+}
 
-	// 2. MEASURE THE TIME
-	startTime := time.Now()
-	resp, err := http.Get(url)
-	endTime := time.Now()
+type ProbeResponse struct {
+	Results []HTTPResult `json:"results"`
+}
 
-	// Calculate latency in milliseconds (float64)
-	latencyMs := float64(endTime.Sub(startTime).Milliseconds())
+func probeTarget(ctx context.Context, target string, wg *sync.WaitGroup, results chan<- HTTPResult) {
+	defer wg.Done()
 
-	// 3. FILL OUT THE BLUEPRINT
-	result := HTTPResult{
-		Target:    url,
-		LatencyMs: latencyMs,
-		Timestamp: time.Now().Format(time.RFC3339), // Standard cloud time format
-	}
-
-	// 4. ERROR HANDLING
+	started := time.Now()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	result := HTTPResult{Target: target, Timestamp: time.Now().UTC().Format(time.RFC3339)}
 	if err != nil {
 		result.Error = err.Error()
-		result.StatusCode = 0
-	} else {
-		result.StatusCode = resp.StatusCode
-	}
-
-	// 5. CONVERT TO JSON (This is called "Marshaling")
-	jsonData, jsonErr := json.MarshalIndent(result, "", "  ")
-	if jsonErr != nil {
-		fmt.Println("Failed to create JSON:", jsonErr)
+		results <- result
 		return
 	}
 
-	// 6. PRINT THE JSON
-	fmt.Println(string(jsonData))
+	client := &http.Client{Timeout: 5 * time.Second}
+	response, err := client.Do(request)
+	result.LatencyMs = float64(time.Since(started).Milliseconds())
+	if err != nil {
+		result.Error = err.Error()
+	} else {
+		result.StatusCode = response.StatusCode
+		response.Body.Close()
+	}
+	results <- result
+}
+
+func handleRequest(ctx context.Context, request ProbeRequest) (ProbeResponse, error) {
+	if len(request.Targets) == 0 {
+		return ProbeResponse{}, &httpError{"targets must contain at least one URL"}
+	}
+	if len(request.Targets) > 10 {
+		return ProbeResponse{}, &httpError{"at most 10 targets are allowed per request"}
+	}
+
+	results := make(chan HTTPResult, len(request.Targets))
+	var wg sync.WaitGroup
+	for _, target := range request.Targets {
+		wg.Add(1)
+		go probeTarget(ctx, target, &wg, results)
+	}
+	wg.Wait()
+	close(results)
+
+	response := ProbeResponse{Results: make([]HTTPResult, 0, len(request.Targets))}
+	for result := range results {
+		response.Results = append(response.Results, result)
+	}
+	return response, nil
+}
+
+type httpError struct{ message string }
+
+func (e *httpError) Error() string { return e.message }
+
+func main() {
+	lambda.Start(handleRequest)
 }

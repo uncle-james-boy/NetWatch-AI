@@ -4,8 +4,11 @@ services:
     image: localstack/localstack:3.8.0
     ports:
       - "4566:4566"
+    volumes:
+      - "/var/run/docker.sock:/var/run/docker.sock"
     environment:
-      - SERVICES=lambda,apigateway,dynamodb,s3,sns,eventbridge
+      - SERVICES=lambda,apigateway,dynamodb,s3,sns,eventbridge,iam,logs
       - DEBUG=1
+      - PERSISTENCE=1
       - LOCALSTACK_AUTH_TOKEN=
       - LOCALSTACK_API_KEY=
