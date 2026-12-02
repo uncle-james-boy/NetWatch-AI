@@ -287,42 +287,6 @@ resource "aws_cloudwatch_log_group" "diagnosis" {
   retention_in_days = 14
 }
 
-resource "aws_apigatewayv2_api" "netwatch" {
-  name          = "netwatch-api-dev"
-  protocol_type = "HTTP"
-}
-
-resource "aws_apigatewayv2_integration" "telemetry" {
-  api_id                 = aws_apigatewayv2_api.netwatch.id
-  integration_type       = "AWS_PROXY"
-  integration_uri        = aws_lambda_function.telemetry.invoke_arn
-  integration_method     = "POST"
-  payload_format_version = "2.0"
-  timeout_milliseconds   = 29000
-}
-
-resource "aws_apigatewayv2_route" "diagnose" {
-  api_id    = aws_apigatewayv2_api.netwatch.id
-  route_key = "POST /diagnose"
-  target    = "integrations/${aws_apigatewayv2_integration.telemetry.id}"
-}
-
-resource "aws_apigatewayv2_stage" "default" {
-  api_id      = aws_apigatewayv2_api.netwatch.id
-  name        = "$default"
-  auto_deploy = true
-
-  depends_on = [aws_apigatewayv2_route.diagnose]
-}
-
-resource "aws_lambda_permission" "api_gateway_telemetry" {
-  statement_id  = "AllowHttpApiInvokeTelemetry"
-  action        = "lambda:InvokeFunction"
-  function_name = aws_lambda_function.telemetry.function_name
-  principal     = "apigateway.amazonaws.com"
-  source_arn    = "${aws_apigatewayv2_api.netwatch.execution_arn}/*/*"
-}
-
 output "telemetry_lambda_name" {
   value = aws_lambda_function.telemetry.function_name
 }
@@ -353,10 +317,6 @@ output "incident_event_rule_name" {
 
 output "network_alerts_topic_arn" {
   value = aws_sns_topic.network_alerts.arn
-}
-
-output "api_diagnose_url" {
-  value = "${aws_apigatewayv2_api.netwatch.api_endpoint}/diagnose"
 }
 
 output "telemetry_log_group_name" {
