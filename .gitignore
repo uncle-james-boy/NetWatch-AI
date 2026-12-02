@@ -30,3 +30,4 @@ venv/
 
 # Locally compiled Lambda bootstrap binaries
 /infrastructure/environments/dev/build/
+venv/
