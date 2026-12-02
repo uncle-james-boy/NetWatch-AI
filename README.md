@@ -8,18 +8,18 @@ NetWatch AI determines whether connectivity problems originate from the local Wi
 
 ```mermaid
 graph TD
-    subgraph Client
-        A[Mobile App / Local Agent]
+    subgraph Client["Client Layer"]
+        A["Mobile App / Local Agent"]
     end
 
-    subgraph Serverless Backend (AWS / LocalStack)
-        B[API Gateway]
-        C[Telemetry Lambda (Go)]
-        D[Diagnosis Lambda (Python)]
-        E[AI Analyst Lambda (Python)]
-        F[EventBridge Bus]
-        G[(DynamoDB)]
-        H[(S3 Storage)]
+    subgraph Backend["Serverless Backend (AWS / LocalStack)"]
+        B["API Gateway"]
+        C["Telemetry Lambda (Go)"]
+        D["Diagnosis Lambda (Python)"]
+        E["AI Analyst Lambda (Python)"]
+        F["EventBridge Bus"]
+        G[("DynamoDB")]
+        H[("S3 Storage")]
     end
 
     A -->|HTTP| B
